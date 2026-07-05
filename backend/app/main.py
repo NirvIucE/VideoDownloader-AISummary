@@ -54,9 +54,12 @@ async def health_check():
 # ── 注册适配器 ──
 
 from app.services.adapters.bilibili import BilibiliAdapter
+from app.services.adapters.douyin import DouyinAdapter
 from app.services.adapters.generic import GenericAdapter
 
+# 注册顺序决定匹配优先级：先注册的先匹配
 platform_manager.register_adapter(BilibiliAdapter())
+platform_manager.register_adapter(DouyinAdapter())
 platform_manager.register_adapter(GenericAdapter())
 
 

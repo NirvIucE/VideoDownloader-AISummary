@@ -41,13 +41,18 @@ function formatDuration(seconds) {
   <div class="mt-6 p-6 rounded-2xl bg-white/80 backdrop-blur border border-[#D1C4E9] shadow-lg">
     <!-- 视频基本信息 -->
     <div class="flex gap-4">
-      <!-- 封面（通过后端代理绕过 ORB 限制） -->
-      <img
-        v-if="data.cover_url"
-        :src="'/api/video/proxy-image?url=' + encodeURIComponent(data.cover_url)"
-        :alt="data.title"
-        class="w-40 h-24 rounded-lg object-cover bg-[#E8E0F0] shrink-0"
-      />
+      <!-- 封面（通过后端代理绕过 ORB 限制；无封面时显示占位图标） -->
+      <div v-if="data.cover_url" class="w-40 h-24 rounded-lg overflow-hidden bg-[#E8E0F0] shrink-0">
+        <img
+          :src="'/api/video/proxy-image?url=' + encodeURIComponent(data.cover_url)"
+          :alt="data.title"
+          class="w-full h-full object-cover"
+          @error="$event.target.parentElement.innerHTML='<div class=\'w-full h-full flex items-center justify-center text-3xl text-[#B8A9D6]\'>🎬</div>'"
+        />
+      </div>
+      <div v-else class="w-40 h-24 rounded-lg bg-[#E8E0F0] flex items-center justify-center text-3xl shrink-0">
+        🎬
+      </div>
       <!-- 标题 + 元信息 -->
       <div class="min-w-0">
         <h2 class="text-lg font-semibold text-[#1E1E2E] truncate">{{ data.title }}</h2>

@@ -1,11 +1,8 @@
 """
 抖音平台适配器
 
-基于抖音公开 API，无需 Cookie 和登录。
-原理：短链接重定向 → 提取 video_id → 公开 API 获取元数据 → 无水印播放地址。
-
-yt-dlp 的 DouyinIE 经常因 "Fresh cookies needed" 报错，
-因此采用自定义实现绕过该限制。核心逻辑参考 free-video-downloader。
+优先使用抖音公开 API 直接请求（无水印，无需 Cookie），
+当网络环境无法直连抖音服务器时（如 SSL 阻断），自动回退到 yt-dlp。
 """
 
 import asyncio
@@ -20,7 +17,9 @@ from typing import Optional
 from urllib.parse import urlparse, parse_qs
 
 import httpx
+import yt_dlp
 
+from app.core.config import settings
 from app.services.adapters.base import PlatformAdapter, VideoInfo, ProgressCallback
 
 logger = logging.getLogger("douyin")
@@ -60,7 +59,22 @@ API_URL = "https://www.iesdouyin.com/web/api/v2/aweme/iteminfo/"
 
 
 class DouyinAdapter(PlatformAdapter):
-    """抖音平台适配器 — 基于公开 API 的自定义实现"""
+    """抖音平台适配器 — 优先公开 API，网络不通时回退到 yt-dlp"""
+
+    # yt-dlp 回退配置
+    YDL_FALLBACK_OPTS = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "http_headers": {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Referer": "https://www.douyin.com/",
+        },
+    }
 
     def __init__(self):
         self._client: Optional[httpx.Client] = None
@@ -96,6 +110,22 @@ class DouyinAdapter(PlatformAdapter):
         return await loop.run_in_executor(None, self._parse_sync, url)
 
     def _parse_sync(self, url: str) -> VideoInfo:
+        """解析视频信息：优先公开 API，网络不通时回退到 yt-dlp"""
+        try:
+            return self._parse_via_direct_api(url)
+        except (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError) as e:
+            logger.warning("直连抖音失败(%s)，回退到 yt-dlp", e)
+        except ValueError:
+            # 业务逻辑错误（如无效URL）不重试，直接抛出
+            raise
+
+        try:
+            return self._parse_via_yt_dlp(url)
+        except Exception as e:
+            raise ValueError(f"抖音解析失败（直连和yt-dlp均不可用）: {e}")
+
+    def _parse_via_direct_api(self, url: str) -> VideoInfo:
+        """通过公开 API 直接解析（无水印，最优方案）"""
         share_url = self._extract_url(url)
         resolved_url = self._resolve_redirect(share_url)
         video_id = self._extract_video_id(resolved_url)
@@ -138,6 +168,54 @@ class DouyinAdapter(PlatformAdapter):
             duration=duration_sec,
         )
 
+    def _parse_via_yt_dlp(self, url: str) -> VideoInfo:
+        """通过 yt-dlp 解析（网络不通时的回退方案）"""
+        with yt_dlp.YoutubeDL(self.YDL_FALLBACK_OPTS) as ydl:
+            raw = ydl.extract_info(url, download=False)
+
+        formats = []
+        seen = set()
+        for f in (raw.get("formats") or []):
+            height = f.get("height") or 0
+            if height <= 0:
+                continue
+            label = f.get("format_note") or f"{height}p"
+            key = (height, f.get("ext", ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            formats.append({
+                "format_id": f["format_id"],
+                "label": label,
+                "filesize": f.get("filesize") or 0,
+                "ext": f.get("ext", "mp4"),
+                "has_audio": f.get("acodec", "none") != "none",
+            })
+
+        if formats:
+            formats.insert(0, {
+                "format_id": "bestvideo+bestaudio/best",
+                "label": "最佳质量（自动）",
+                "filesize": 0,
+                "ext": "mp4",
+                "has_audio": True,
+            })
+
+        cover_url = raw.get("thumbnail", "")
+        if not cover_url:
+            thumbnails = raw.get("thumbnails") or []
+            if thumbnails and isinstance(thumbnails[0], dict):
+                cover_url = thumbnails[0].get("url", "")
+
+        return VideoInfo(
+            title=raw.get("title", ""),
+            url=url,
+            platform="Douyin",
+            formats=formats[:12],
+            cover_url=cover_url,
+            duration=raw.get("duration", 0) or 0,
+        )
+
     # ── 下载 ──
 
     async def download(
@@ -153,6 +231,25 @@ class DouyinAdapter(PlatformAdapter):
         )
 
     def _download_sync(
+        self,
+        url: str,
+        save_dir: str,
+        on_progress: ProgressCallback = None,
+    ) -> str:
+        """下载视频：优先直链下载，网络不通时回退到 yt-dlp"""
+        try:
+            return self._download_via_direct(url, save_dir, on_progress)
+        except (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError) as e:
+            logger.warning("直连下载失败(%s)，回退到 yt-dlp", e)
+        except ValueError:
+            raise
+
+        try:
+            return self._download_via_yt_dlp(url, save_dir, on_progress)
+        except Exception as e:
+            raise ValueError(f"抖音下载失败（直连和yt-dlp均不可用）: {e}")
+
+    def _download_via_direct(
         self,
         url: str,
         save_dir: str,
@@ -404,6 +501,44 @@ class DouyinAdapter(PlatformAdapter):
                 if attempt == self._max_retries - 1:
                     raise ValueError(f"文件下载失败: {e}")
                 time.sleep(1 * (2 ** attempt))
+
+    def _download_via_yt_dlp(
+        self,
+        url: str,
+        save_dir: str,
+        on_progress: ProgressCallback = None,
+    ) -> str:
+        """通过 yt-dlp 下载（网络不通时的回退方案）"""
+        os.makedirs(save_dir, exist_ok=True)
+
+        opts = {
+            **self.YDL_FALLBACK_OPTS,
+            "format": "bestvideo+bestaudio/best",
+            "outtmpl": os.path.join(save_dir, "%(title)s.%(ext)s"),
+            "merge_output_format": "mp4",
+            "overwrites": True,
+        }
+        if on_progress:
+            opts["progress_hooks"] = [self._make_yt_dlp_progress_hook(on_progress)]
+
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+
+        title = re.sub(r'[\\/*?:"<>|]', "_", info.get("title", "douyin_video"))
+        filepath = os.path.join(save_dir, f"{title}.mp4")
+        if not os.path.exists(filepath):
+            prepared = ydl.prepare_filename(info)
+            if os.path.exists(prepared):
+                filepath = prepared
+        return filepath
+
+    @staticmethod
+    def _make_yt_dlp_progress_hook(callback: ProgressCallback):
+        def hook(d: dict):
+            if d["status"] == "downloading":
+                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                callback(d["downloaded_bytes"], total, d.get("filename", ""))
+        return hook
 
 
 # ── 模块级工具函数 ──

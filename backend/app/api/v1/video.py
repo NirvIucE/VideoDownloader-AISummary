@@ -28,7 +28,12 @@ router = APIRouter(prefix="/api/video", tags=["视频下载"])
 @router.post("/parse", response_model=VideoInfoResponse)
 async def parse_video(req: ParseRequest):
     """解析视频信息"""
-    info = await platform_manager.parse(req.url)
+    try:
+        info = await platform_manager.parse(req.url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"解析失败: {str(e)[:200]}")
     formats = [
         FormatInfo(
             format_id=f.get("format_id", ""),
@@ -112,20 +117,35 @@ async def proxy_image(url: str = Query(..., description="目标图片 URL")):
 
     浏览器 ORB (Origin Read Blocking) 会阻止跨域图片加载。
     通过后端代理请求，图片从同源 /api/video/proxy-image 返回，不受限制。
+    
+    使用 run_in_executor 避免 Windows asyncio 事件环上的 h11 状态问题。
     """
     # 安全校验：仅允许 http/https 协议
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise HTTPException(status_code=400, detail="仅支持 http/https 图片链接")
 
-    async with httpx.AsyncClient(timeout=15) as client:
-        try:
-            resp = await client.get(url, headers={
+    loop = asyncio.get_running_loop()
+    try:
+        content, content_type = await loop.run_in_executor(None, _fetch_image, url)
+        return Response(content=content, media_type=content_type)
+    except ValueError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+def _fetch_image(url: str) -> tuple[bytes, str]:
+    """同步获取图片（在 run_in_executor 的线程中运行）"""
+    try:
+        resp = httpx.get(
+            url,
+            headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                "Referer": f"{parsed.scheme}://{parsed.netloc}/",
-            })
-            resp.raise_for_status()
-            content_type = resp.headers.get("content-type", "image/jpeg")
-            return Response(content=resp.content, media_type=content_type)
-        except httpx.HTTPError as e:
-            raise HTTPException(status_code=502, detail=f"图片获取失败: {str(e)}")
+            },
+            follow_redirects=True,
+            timeout=15,
+        )
+        resp.raise_for_status()
+        content_type = resp.headers.get("content-type", "image/jpeg")
+        return resp.content, content_type
+    except httpx.HTTPError as e:
+        raise ValueError(f"图片获取失败: {str(e)[:200]}")

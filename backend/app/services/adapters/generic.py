@@ -70,12 +70,19 @@ class GenericAdapter(PlatformAdapter):
                 "ext": "mp4",
             })
 
+        # 封面：优先 thumbnail 字段，为空时从 thumbnails 列表取第一张
+        cover_url = raw.get("thumbnail", "")
+        if not cover_url:
+            thumbnails = raw.get("thumbnails") or []
+            if thumbnails and isinstance(thumbnails[0], dict):
+                cover_url = thumbnails[0].get("url", "")
+
         return VideoInfo(
             title=raw.get("title", ""),
             url=url,
             platform=raw.get("extractor_key", "Generic"),
             formats=formats,
-            cover_url=raw.get("thumbnail", ""),
+            cover_url=cover_url,
             duration=raw.get("duration", 0) or 0,
         )
 

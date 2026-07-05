@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+/* 自定义滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #F3EEFA;
+}
+::-webkit-scrollbar-thumb {
+  background: #B8A9D6;
+  border-radius: 3px;
+}

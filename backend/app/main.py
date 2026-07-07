@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.video import router as video_router
+from app.api.v1.summarize import router as summarize_router
 from app.core.config import settings
 from app.core.manager import platform_manager
 
@@ -39,6 +40,7 @@ app.add_middleware(
 # ── 注册所有路由（必须在静态文件挂载之前）──
 
 app.include_router(video_router)
+app.include_router(summarize_router)
 
 
 @app.get("/api/health")

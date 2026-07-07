@@ -35,6 +35,10 @@ class Settings:
         self._load_json()     # 再从 配置.json 覆盖
         self._load_env()      # 最后从系统环境变量覆盖
 
+        # 设置 Cookie 文件默认路径
+        if not self.BILIBILI_COOKIE_FILE:
+            self.BILIBILI_COOKIE_FILE = str(self.BASE_DIR / "bilibili_cookies.txt")
+
         # 设置路径默认值
         # 分发包: BASE_DIR=dist/.../src/, 静态文件在 ../static/, 下载在 ../downloads/
         # 开发环境: BASE_DIR=backend/, 静态文件在 ../frontend/（开发时不启用）

@@ -18,6 +18,7 @@ import { ref } from 'vue'
 import { parseVideo, downloadVideo } from './api/video'
 import UrlInput from './components/UrlInput.vue'
 import VideoResult from './components/VideoResult.vue'
+import VideoSummary from './components/VideoSummary.vue'
 
 // ── 状态定义 ──
 const videoData = ref(null)
@@ -27,6 +28,7 @@ const progress = ref(0)
 const progressFile = ref('')
 const downloadCount = ref(0)     // 下载计数，强制进度条刷新
 const completedMsg = ref('')     // 下载完成提示（含画质信息）
+const showAIPanel = ref(false)   // AI 面板显隐
 
 // ── 解析视频 ──
 async function handleParse(url) {
@@ -77,6 +79,18 @@ async function handleDownload(formatId) {
     },
   })
 }
+
+// ── Cookie 变更后重新解析当前视频（刷新画质选项）──
+function handleCookieChanged() {
+  if (videoData.value?.url) {
+    handleParse(videoData.value.url)
+  }
+}
+
+// ── AI 解析 ──
+function handleSummarize() {
+  showAIPanel.value = true
+}
 </script>
 
 <template>
@@ -93,6 +107,7 @@ async function handleDownload(formatId) {
             <UrlInput 
                 :loading="isLoading"
                 @parse="handleParse"
+                @cookie-changed="handleCookieChanged"
             />
             <!-- 2. 错误提示 -->
         <div v-if="errorMsg"
@@ -115,6 +130,15 @@ async function handleDownload(formatId) {
             :progress-file="progressFile"
             :key="'result-' + downloadCount"
             @download="handleDownload"
+            @summarize="handleSummarize"
+        />
+
+        <!-- 4. AI 视频解析面板 -->
+        <VideoSummary
+            v-if="videoData"
+            :url="videoData.url"
+            :visible="showAIPanel"
+            @close="showAIPanel = false"
         />
         </main>
     </div>

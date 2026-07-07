@@ -143,3 +143,21 @@ export async function getPlatforms() {
   const { data } = await api.get('/platforms')
   return data.platforms
 }
+
+/**
+ * Cookie 管理
+ */
+export async function getCookieStatus() {
+  const { data } = await api.get('/cookie-status')
+  return data
+}
+
+export async function setCookie(cookieText) {
+  const { data } = await api.post('/set-cookie', { cookie: cookieText })
+  return data
+}
+
+export async function clearCookie() {
+  const { data } = await api.delete('/clear-cookie')
+  return data
+}

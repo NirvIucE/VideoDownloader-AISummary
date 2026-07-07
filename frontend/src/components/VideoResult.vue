@@ -13,7 +13,7 @@ const props = defineProps({
   progressFile: String, // 当前正在下载的文件名
 })
 
-const emit = defineEmits(['download'])
+const emit = defineEmits(['download', 'summarize'])
 
 const selectedFormat = ref('bestvideo+bestaudio/best')
 
@@ -90,7 +90,7 @@ function formatDuration(seconds) {
     </div>
 
     <!-- 下载按钮 + 进度条 -->
-    <div class="mt-4">
+    <div class="mt-4 space-y-2">
       <button
         @click="handleDownload"
         :disabled="loading"
@@ -100,6 +100,17 @@ function formatDuration(seconds) {
                text-white disabled:opacity-50 disabled:cursor-not-allowed"
       >
         {{ loading ? '下载中...' : '下载视频' }}
+      </button>
+
+      <!-- AI 解析按钮 -->
+      <button
+        v-if="!loading"
+        @click="emit('summarize')"
+        class="w-full py-2 rounded-xl text-sm font-medium transition-all
+               bg-[#F3EEFA] text-[#7B75C0] border border-[#D1C4E9]
+               hover:bg-[#E8E0F0] hover:border-[#7B75C0]"
+      >
+        AI 视频解析
       </button>
 
       <!-- 进度条 + 百分比（仅在下载中显示） -->

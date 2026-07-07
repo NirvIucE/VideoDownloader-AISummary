@@ -101,12 +101,18 @@ class BilibiliAdapter(PlatformAdapter):
     ) -> str:
         os.makedirs(save_dir, exist_ok=True)
 
+        # 构建格式选择器：非自动选项时附加音频流合并
+        if format_id and format_id != "bestvideo+bestaudio/best":
+            fmt = f"{format_id}+bestaudio/best"
+        else:
+            fmt = "bestvideo+bestaudio/best"
+
         opts = {
             **self.YDL_BASE_OPTS,
-            "format": format_id or "bestvideo+bestaudio/best",
+            "format": fmt,
             "outtmpl": os.path.join(save_dir, "%(title)s.%(ext)s"),
             "merge_output_format": "mp4",
-            "overwrites": True,  # 允许重复下载同一视频，覆盖旧文件
+            "overwrites": True,
         }
         if settings.BILIBILI_COOKIE_FILE:
             opts["cookiefile"] = settings.BILIBILI_COOKIE_FILE

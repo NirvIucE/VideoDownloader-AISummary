@@ -6,6 +6,7 @@
 """
 
 import asyncio
+import os
 from urllib.parse import urlparse
 
 import httpx
@@ -86,7 +87,6 @@ async def download_video(req: DownloadRequest):
                     continue
 
             filepath = await download_task
-            import os
             file_size = os.path.getsize(filepath)
             yield done_event(os.path.basename(filepath), file_size)
 
@@ -149,3 +149,101 @@ def _fetch_image(url: str) -> tuple[bytes, str]:
         return resp.content, content_type
     except httpx.HTTPError as e:
         raise ValueError(f"图片获取失败: {str(e)[:200]}")
+
+
+# ── B站 Cookie 管理 ──
+
+
+@router.get("/cookie-status")
+async def cookie_status():
+    """检查 B站 Cookie 是否已配置，返回状态和摘要信息"""
+    cookie_file = settings.BILIBILI_COOKIE_FILE
+    exists = os.path.exists(cookie_file)
+    summary = ""
+    if exists:
+        try:
+            with open(cookie_file, "r", encoding="utf-8") as f:
+                text = f.read()
+            # 提取 SESSDATA 字段用于展示
+            for line in text.splitlines():
+                if line.strip() and not line.startswith("#"):
+                    parts = line.split("\t")
+                    if len(parts) >= 6 and parts[5] == "SESSDATA":
+                        val = parts[6] if len(parts) >= 7 else ""
+                        summary = val[:4] + "****" if len(val) > 4 else "****"
+                        break
+        except Exception:
+            pass
+    return {
+        "cookie_configured": exists,
+        "summary": summary,
+        "file_path": cookie_file,
+    }
+
+
+@router.post("/set-cookie")
+async def set_cookie(data: dict):
+    """接收用户粘贴的 Cookie 文本，写入 Netscape 格式文件
+
+    支持三种输入格式，自动检测：
+    1. Netscape 格式（tab 分隔，多行）— 浏览器插件导出
+    2. Cookie Header 格式（分号分隔）— F12 Network 面板复制
+    3. 换行 key=value 格式 — F12 Application 面板手动复制
+    """
+    cookie_text = (data.get("cookie") or "").strip()
+    if not cookie_text:
+        raise HTTPException(status_code=400, detail="Cookie 内容不能为空")
+
+    cookie_file = settings.BILIBILI_COOKIE_FILE
+
+    # ── 格式检测 ──
+    if "\t" in cookie_text:
+        # 格式1: Netscape（tab 分隔），直接写入
+        with open(cookie_file, "w", encoding="utf-8") as f:
+            f.write("# Netscape HTTP Cookie File\n")
+            for line in cookie_text.splitlines():
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    f.write(line + "\n")
+        return {"success": True, "message": "Cookie 已保存 (Netscape 格式)"}
+
+    # 格式2/3: 可能是分号分隔（Cookie Header）或换行分隔（key=value）
+    # 先判断分隔符：无换行且有分号 → 分号分隔
+    is_semicolon = ";" in cookie_text and "\n" not in cookie_text
+
+    if is_semicolon:
+        pairs = [p.strip() for p in cookie_text.split(";") if p.strip()]
+    else:
+        pairs = [l.strip() for l in cookie_text.splitlines() if l.strip()]
+
+    if not pairs:
+        raise HTTPException(status_code=400, detail="Cookie 内容格式无效")
+
+    try:
+        with open(cookie_file, "w", encoding="utf-8") as f:
+            f.write("# Netscape HTTP Cookie File\n")
+            for pair in pairs:
+                if "=" not in pair:
+                    continue
+                key, _, val = pair.partition("=")
+                key = key.strip()
+                val = val.strip()
+                if key and val:
+                    f.write(
+                        f".bilibili.com\tTRUE\t/\tTRUE\t0\t{key}\t{val}\n"
+                    )
+        return {"success": True, "message": "Cookie 已保存"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Cookie 写入失败: {str(e)}")
+
+
+@router.delete("/clear-cookie")
+async def clear_cookie():
+    """清除 B站 Cookie 文件"""
+    cookie_file = settings.BILIBILI_COOKIE_FILE
+    if os.path.exists(cookie_file):
+        try:
+            os.remove(cookie_file)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Cookie 清除失败: {str(e)}")
+    return {"success": True, "message": "Cookie 已清除"}
